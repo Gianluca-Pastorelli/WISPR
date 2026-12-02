@@ -74,7 +74,15 @@ function batchGridStitching() {
     output = root + "Stitched_Results" + File.separator;
     work = output + "_grid_work_" + getTime() + File.separator;
     File.makeDirectory(output);
-    File.makeDirectory(work);
+    logStart = lengthOf(getInfo("log"));
+    getDateAndTime(year, month, dayOfWeek, day, hour, minute, second, msec);  runStamp = d2s(year, 0) + "-" +     IJ.pad(month + 1, 2) + "-" +     IJ.pad(day, 2) + "_" +     IJ.pad(hour, 2) + "-" +     IJ.pad(minute, 2) + "-" +     IJ.pad(second, 2);
+    print("WISPR - Batch Grid Stitching: " + runStamp);
+    print("Dataset: " + root + "\nConfiguration: " + configPath);
+    print("Global correction: " + adjustIntensity);
+    print("Signal limits: " + minSignal + ", " + maxSignal + "; sampling: " + sampleStep);
+    print("Minimum samples: " + minSamples + "; weight cap: " + weightCap);
+    print("Iterations: " + maxIterations + "; tolerance: " + tolerance);
+    print("Output: " + output);
 
     // --- Read registered tile configuration. ---
     configText = replace(File.openAsString(configPath), "\r", "");
@@ -146,6 +154,28 @@ function batchGridStitching() {
 
     elements = getFileList(root + tileNames[0] + File.separator);
     Array.sort(elements);
+    missing = 0;
+    bandCount = 0;
+    for (e = 0; e < elements.length; e++) {
+        if (!wisprSupported(elements[e], 1)) continue;
+        bandCount++;
+        for (t = 0; t < nTiles; t++) {
+            source = root + tileNames[t] + File.separator + elements[e];
+            if (!File.exists(source)) { print("MISSING: " + source); missing++; }
+        }
+    }
+    if (missing > 0 || bandCount == 0) {
+        print("Validation failed: missing maps=" + missing + "; expected bands=" + bandCount);
+        wisprSaveReport(output, runStamp, logStart);
+        showMessage("WISPR", "Dataset validation failed. Inspect the Log.");
+        return;
+    }
+    print("Expected band validation passed: " + bandCount);
+    File.makeDirectory(work);
+    if (adjustIntensity) {
+        csvPath = output + "Intensity_Correction_" + runStamp + ".csv";
+        File.saveString("Slice,Tile,Correction_Factor,Connected\n", csvPath);
+    }
     processed = 0;
     setBatchMode(true);
 
@@ -303,6 +333,7 @@ function batchGridStitching() {
                 if (connected[t] != 1) factors[t] = 1.0;
                 else factors[t] = exp(logFactor[t]);
                 print(tileNames[t] + ": global correction factor=" + factors[t]);
+                File.append(wisprCSV(element) + "," + wisprCSV(tileNames[t]) + "," + factors[t] + "," + connected[t] + "\n", csvPath);
                 if (factors[t] > 3 || factors[t] < 1/3)
                     print("WARNING: Large correction factor for " + tileNames[t]);
             }
@@ -366,7 +397,9 @@ function batchGridStitching() {
     File.delete(work + "TileConfiguration.txt");
     File.delete(work);
     setBatchMode(false);
+    print("Stitched maps: " + processed);
     print("Finished,", processed + " elemental maps stitched.\nOutput: " + output);
+    wisprSaveReport(output, runStamp, logStart);
 }
 
 function batchImageProcessing() {
@@ -386,8 +419,8 @@ function batchImageProcessing() {
     Dialog.addNumber("Target width (px):", 1000);
     Dialog.addNumber("Target height (px):", 1000);
     Dialog.addChoice("Interpolation:",
-        newArray("None", "Bilinear", "Bicubic"),
-        "None");
+        newArray("None (nearest neighbor)", "Bilinear", "Bicubic"),
+        "None (nearest neighbor)");
 
     Dialog.addCheckbox("Enable cropping", false);
     Dialog.addNumber("Crop width (px):", 1000);
@@ -497,6 +530,44 @@ function batchImageProcessing() {
     // Get list of images
     list = getFileList(inputDir);
     Array.sort(list);
+
+    logStart = lengthOf(getInfo("log"));
+    getDateAndTime(year, month, dayOfWeek, day, hour, minute, second, msec);  runStamp = d2s(year, 0) + "-" +     IJ.pad(month + 1, 2) + "-" +     IJ.pad(day, 2) + "_" +     IJ.pad(hour, 2) + "-" +     IJ.pad(minute, 2) + "-" +     IJ.pad(second, 2);
+    print("WISPR - Batch Image Processing: " + runStamp);
+    print("Input: " + inputDir + "\nOutput: " + outputDir);
+    print("Resize: " + doResize + "; width: " + tWidth + "; height: " + tHeight + "; interpolation: " + interp + "; average when downsizing: enabled");
+    print("Crop: " + doCrop + "; width: " + cropWidth + "; height: " + cropHeight + "; position: " + cropPosition);
+    print("Rotation: " + rotation + "; horizontal flip: " + flipH + "; vertical flip: " + flipV);
+    print("Gray LUT: " + toGrayLUT + "; normalize: " + normalize + "; 8-bit: " + to8bit);
+    print("Format: " + saveFormat + "; arrangement: " + outputArrangement + "; brightness rank: " + addRank);
+    candidates = newArray(0);
+    conflicts = 0;
+    count = 0;
+    for (i = 0; i < list.length; i++) {
+        file = list[i];
+        if (!wisprSupported(file, 0) || File.isDirectory(inputDir + file)) continue;
+        count++;
+        if (outputArrangement == "Image sequence (TIFF stack)") continue;
+        dest = file;
+        base = substring(file, 0, lastIndexOf(file, "."));
+        if (saveFormat == "TIFF") dest = base + ".tif";
+        if (saveFormat == "JPEG") dest = base + ".jpg";
+        if (saveFormat == "PNG") dest = base + ".png";
+        if (wisprNameExists(candidates, toLowerCase(dest))) {
+            print("Duplicate output name: " + dest); conflicts++;
+        }
+        candidates = Array.concat(candidates, toLowerCase(dest));
+        if (File.exists(outputDir + dest)) print("WARNING: Existing output: " + dest);
+    }
+    if (outputArrangement == "Image sequence (TIFF stack)" && File.exists(outputDir + "Processed_Sequence.tif"))
+        print("WARNING: Existing output: Processed_Sequence.tif");
+    if (count == 0 || conflicts > 0 || (doCrop && (isNaN(cropWidth) || isNaN(cropHeight) || cropWidth <= 0 || cropHeight <= 0))) {
+        print("Validation failed: check images, duplicate names and crop dimensions.");
+        wisprSaveReport(outputDir, runStamp, logStart);
+        showMessage("WISPR", "Dataset validation failed. Inspect the Log.");
+        return;
+    }
+    print("Supported input images: " + count);
 
     // Remember exactly which output files were created
     outputFiles = newArray(list.length);
@@ -920,6 +991,8 @@ function batchImageProcessing() {
     }
 
     print("Processing completed.");
+    print("Separate outputs: " + outputCount + "; stack planes: " + stackCount);
+    wisprSaveReport(outputDir, runStamp, logStart);
 }
 
 function batchImageRegistration() {
@@ -948,14 +1021,16 @@ function batchImageRegistration() {
     if (files.length == 0) {
         showMessage("WISPR", "No supported target images found.");
         return;
-    }
+    }
+    logStart = lengthOf(getInfo("log"));
+    getDateAndTime(year, month, dayOfWeek, day, hour, minute, second, msec);  runStamp = d2s(year, 0) + "-" +     IJ.pad(month + 1, 2) + "-" +     IJ.pad(day, 2) + "_" +     IJ.pad(hour, 2) + "-" +     IJ.pad(minute, 2) + "-" +     IJ.pad(second, 2);
     // Keep original sequence loading; use the first target as a single-image fallback.
     if (files.length == 1) open(dir + files[0]);
     else File.openSequence(dir);
     stackID = getImageID();
     getDimensions(refWidth, refHeight, channels, slices, frames);
     selectImage(referenceID);
-    waitForUser("Reference landmarks", "Select at least 10 points on the reference image using the multi-point selection tool.");
+    waitForUser("Reference landmarks", "Select at least 10 well-distributed points on the reference image using the multi-point selection tool.");
     if (selectionType() != 10) {
         showMessage("WISPR", "A reference point selection is required.");
         return;
@@ -972,9 +1047,57 @@ function batchImageRegistration() {
 //        showMessage("WISPR", "Select at least 10 matching landmarks on both images.");
 //        return;
 //    }
+    Dialog.create("Registration settings");
+    Dialog.addChoice("Interpolation:", newArray("None (nearest neighbor)", "Bilinear"), "None (nearest neighbor)");
+    Dialog.show();
+    registrationInterp = Dialog.getChoice();
+    interpOption = "";
+    if (registrationInterp == "Bilinear") interpOption = " interpolate";
+    print("WISPR - Batch Image Registration: " + runStamp);
+    print("Reference: " + Reference_Path + "\nTargets: " + dir);
+    print("Interpolation: " + registrationInterp + "; Least Squares, Affine, alpha=1, mesh=32");
     // WISPR integration: reuse point coordinates directly, preserving all user ROIs.
     NewFolder = dir + "Registered" + File.separator;
     File.makeDirectory(NewFolder);
+    // The original ten-point minimum remains disabled.
+    if (rx.length != tx.length || rx.length < 3) {
+        print("Registration validation failed: at least three matching points are required for affine fitting.");
+        wisprSaveReport(NewFolder, runStamp, logStart);
+        showMessage("WISPR", "Select at least three matching landmarks.");
+        return;
+    }
+    conflicts = 0;
+    candidates = newArray(0);
+    for (i = 0; i < files.length; i++) {
+        open(dir + files[i]);
+        if (getWidth() != refWidth || getHeight() != refHeight) {
+            print("Incompatible target dimensions: " + files[i]); conflicts++;
+        }
+        close();
+        dest = files[i];
+        if (!wisprSupported(dest, 1)) dest = substring(dest, 0, lastIndexOf(dest, ".")) + ".tif";
+        if (wisprNameExists(candidates, toLowerCase(dest))) { print("Duplicate output name: " + dest); conflicts++; }
+        candidates = Array.concat(candidates, toLowerCase(dest));
+        if (File.exists(NewFolder + dest)) print("WARNING: Existing output: " + dest);
+    }
+    if (conflicts > 0) {
+        print("Registration validation failed.");
+        wisprSaveReport(NewFolder, runStamp, logStart);
+        showMessage("WISPR", "Incompatible target images or duplicate output names. Inspect the Log.");
+        return;
+    }
+    landmarkCSV = "Point,Reference_X,Reference_Y,Target_X,Target_Y\n";
+for (p = 0; p < rx.length; p++) {
+    landmarkCSV = landmarkCSV +
+        d2s(p+1, 0) + "," +
+        d2s(rx[p], 0) + "," +
+        d2s(ry[p], 0) + "," +
+        d2s(tx[p], 0) + "," +
+        d2s(ty[p], 0) + "\n";
+}
+File.saveString(landmarkCSV, NewFolder + "Landmarks_" + runStamp + ".csv");
+    print("Landmarks: " + rx.length + "; target dimensions: " + refWidth + " x " + refHeight);
+    print("Output: " + NewFolder);
     for (i = 0; i < files.length; i++) {
         filename = files[i];
         before = wisprImageIDs();
@@ -992,7 +1115,7 @@ function batchImageRegistration() {
             "template_image=[" + Reference_Image + "] " +
             "transformation_method=[Least Squares] " +
             "alpha=1 mesh_resolution=32 " +
-            "transformation_class=Affine");
+            "transformation_class=Affine" + interpOption);
         // Require an identifiable new result rather than saving an unrelated image.
         after = wisprImageIDs();
         resultID = 0;
@@ -1018,6 +1141,8 @@ function batchImageRegistration() {
     }
     print("Registration completed.");
     print("Registered images saved in: " + NewFolder);
+    print("Registered images: " + files.length);
+    wisprSaveReport(NewFolder, runStamp, logStart);
 }
 
 // WISPR integration: workspace helpers (image IDs are unique).
@@ -1046,4 +1171,25 @@ function wisprCloseNewImages(existing) {
             close();
         }
     }
+}
+
+function wisprSaveReport(folder, stamp, start) {
+    contents = getInfo("log");
+    if (start > lengthOf(contents)) start = 0;
+    File.saveString(substring(contents, start), folder + "WISPR_Log_" + stamp + ".txt");
+}
+function wisprCSV(value) {
+    return "\"" + replace(value, "\"", "\"\"") + "\"";
+}
+function wisprSupported(name, tiffOnly) {
+    lower = toLowerCase(name);
+    if (endsWith(lower, ".tif") || endsWith(lower, ".tiff")) return true;
+    if (tiffOnly) return false;
+    return endsWith(lower, ".jpg") || endsWith(lower, ".jpeg") || endsWith(lower, ".png");
+}
+
+function wisprNameExists(names, name) {
+    for (idxName = 0; idxName < names.length; idxName++)
+        if (names[idxName] == name) return true;
+    return false;
 }
