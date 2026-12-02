@@ -1,12 +1,12 @@
 // WISPR - Workflow for Image Stitching, Processing and Registration
-// A toolbox for batch image manipulation.
+// A toolbox for batch image handling.
 // Requires Fiji with Grid/Collection stitching and Landmark Correspondences.
 // Native dialog cancellation or plugin errors may abort the macro.
 macro "WISPR" {
     while (true) {
         Dialog.create("WISPR");
         Dialog.addMessage("Workflow for Image Stitching, Processing and Registration");
-        Dialog.addMessage("A toolbox for batch image manipulation.");
+        Dialog.addMessage("A toolbox for batch image handling.");
         Dialog.addRadioButtonGroup("Select a tool:", newArray(
             "1. Batch Grid Stitching", "2. Batch Image Processing",
             "3. Batch Image Registration", "Exit WISPR"), 4, 1, "1. Batch Grid Stitching");
