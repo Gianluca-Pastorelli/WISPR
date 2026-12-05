@@ -1,4 +1,4 @@
-# WISPR: ImageJ/Fiji Macro Toolkit
+# WISPR (Workflow for Image Stitching, Processing and Registration): ImageJ/Fiji Macro Toolkit
 
 A collection of ImageJ/Fiji macros for batch image stitching, processing, spatial registration, and file conversion. Developed to simplify and automate repetitive workflows in scientific imaging, with particular applications in spectral imaging and chemical mapping.
 
